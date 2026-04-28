@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="de"><head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Big Farm Belohnungen</title>
+  <style>
+    body { font-family: system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; max-width:1040px; margin:0 auto; padding:24px; background:#f6f6f6; color:#222; }
+    .box { background:#fff; border-radius:14px; padding:20px; box-shadow:0 4px 18px rgba(0,0,0,.08); margin-bottom:18px; }
+    h1 { margin-top:0; }
+    table { width:100%; border-collapse:collapse; overflow:hidden; border-radius:12px; }
+    th,td { padding:12px 10px; border-bottom:1px solid #e6e6e6; text-align:left; vertical-align:middle; font-size:14px; }
+    th { background:#f0f0f0; font-weight:700; }
+    tr:last-child td { border-bottom:none; }
+    .token { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; color:#444; font-size:13px; word-break:break-all; }
+    .statusBtn { border:none; background:transparent; font-size:28px; cursor:pointer; line-height:1; padding:4px 8px; }
+    .statusBtn:disabled { cursor:not-allowed; opacity:.45; }
+    .green { color:#118a2d; } .red { color:#d00000; } .gray { color:#777; }
+    .pill { display:inline-block; padding:4px 9px; border-radius:999px; font-size:12px; font-weight:700; }
+    .pill.green { background:#dff5e5; color:#0d6c24; }
+    .pill.red { background:#ffe0e0; color:#9b0000; }
+    .pill.gray { background:#eee; color:#555; }
+    .buttonGrid { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-top:14px; }
+    button.actionBtn { border:0; border-radius:12px; padding:15px; font-size:15px; font-weight:700; cursor:pointer; }
+    .mainBtn { background:#ffca35; color:#2a2a2a; box-shadow:inset 0 -4px 0 rgba(0,0,0,.18); }
+    .secondaryBtn { background:#e8e8e8; color:#222; box-shadow:inset 0 -3px 0 rgba(0,0,0,.12); }
+    button:disabled { opacity:.55; cursor:not-allowed; }
+    .small { font-size:13px; color:#666; line-height:1.45; }
+    .log { white-space:pre-wrap; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:13px; background:#111; color:#eee; border-radius:10px; padding:12px; min-height:140px; overflow:auto; }
+    .removeBtn { border:0; border-radius:9px; background:#ffe0e0; color:#9b0000; font-weight:800; cursor:pointer; padding:7px 10px; }
+    .removeBtn:disabled { opacity:.45; cursor:not-allowed; }
+    @media (max-width:860px) { body{padding:12px}.buttonGrid{grid-template-columns:1fr} th:nth-child(3),td:nth-child(3){display:none} th,td{font-size:13px;padding:10px 6px}.statusBtn{font-size:25px} }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>Big Farm Belohnungen</h1>
+    <p class="small">Grün = abholbar. Rot = noch nicht abholbar, Timer läuft. Der Spielername wird automatisch geladen. Neue WebShopIDs kannst du über „+ WebShopID hinzufügen“ eintragen.</p>
+    <table>
+      <thead><tr><th>Aktion</th><th>Spielername</th><th>WebShopID</th><th>Status</th><th>Entfernen</th></tr></thead>
+      <tbody id="playerTable"><tr><td><button class="statusBtn red" title="Noch nicht abholbar" onclick="claimSingle(0)" disabled="">✔</button></td><td><strong>BlacKartal</strong></td><td class="token">f654EP8f</td><td><span class="pill red">Timer: 13:45:21</span></td><td><button class="removeBtn" title="Eintrag entfernen" onclick="removeEntry(0)">−</button></td></tr><tr><td><button class="statusBtn red" title="Noch nicht abholbar" onclick="claimSingle(1)" disabled="">✔</button></td><td><strong>loliuju</strong></td><td class="token">iicCubfy</td><td><span class="pill red">Timer: 13:45:21</span></td><td><button class="removeBtn" title="Eintrag entfernen" onclick="removeEntry(1)">−</button></td></tr></tbody>
+    </table>
+    <div class="buttonGrid">
+      <button id="claimAllBtn" class="actionBtn mainBtn">Alle abholbaren Belohnungen abholen</button>
+      <button id="refreshBtn" class="actionBtn secondaryBtn">Status neu abfragen</button>
+      <button id="addBtn" class="actionBtn secondaryBtn">+ WebShopID hinzufügen</button>
+      <button id="exportBtn" class="actionBtn secondaryBtn">HTML mit IDs exportieren</button>
+    </div>
+  </div>
+  <div class="box"><h2>Protokoll</h2><div id="log" class="log">Bereit.</div></div>
+<script>
+const defaultEntries = [
+  { webShopId: "f654EP8f" },
+  { webShopId: "iicCubfy" }
+];
+
+const storageKey = "bigfarm_webshop_entries_v2";
+const apiBase = "https://game-production.ggs-bf2.com/public/webshop";
+const statusEndpoint = apiBase + "/playerinfo/";
+const claimEndpoint = apiBase + "/freeGift";
+let entries = loadEntries();
+let running = false;
+let countdownInterval = null;
+
+function makeRuntimeEntry(entry) {
+  return { webShopId: String(entry.webShopId || "").trim(), playerName: "", state: "loading", secondsLeft: null, message: "Status wird abgefragt..." };
+}
+function loadEntries() {
+  try {
+    const saved = localStorage.getItem(storageKey);
+    const source = saved ? JSON.parse(saved) : defaultEntries;
+    return source.filter(x => x && x.webShopId).map(makeRuntimeEntry);
+  } catch { return defaultEntries.map(makeRuntimeEntry); }
+}
+function saveEntries() { localStorage.setItem(storageKey, JSON.stringify(entries.map(e => ({ webShopId: e.webShopId })))); }
+function sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
+function log(text) { const el = document.getElementById("log"); const time = new Date().toLocaleTimeString(); el.textContent += `\n[${time}] ${text}`; el.scrollTop = el.scrollHeight; }
+function escapeHtml(value) { return String(value).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#039;"); }
+function formatSeconds(seconds) { seconds = Math.max(0, Math.floor(Number(seconds) || 0)); const h = Math.floor(seconds / 3600); const m = Math.floor((seconds % 3600) / 60); const s = seconds % 60; return [h,m,s].map(v => String(v).padStart(2,"0")).join(":"); }
+function getStatusText(entry) { if (entry.state === "claimable") return "abholbar"; if (entry.state === "blocked") return "Timer: " + formatSeconds(entry.secondsLeft); if (entry.state === "error") return entry.message || "Fehler"; return entry.message || "Status wird abgefragt..."; }
+function getStatusClass(entry) { if (entry.state === "claimable") return "green"; if (entry.state === "blocked") return "red"; return "gray"; }
+function render() {
+  const tbody = document.getElementById("playerTable"); tbody.innerHTML = "";
+  entries.forEach((entry,index) => {
+    const colorClass = getStatusClass(entry);
+    const canClaim = !running && entry.state === "claimable";
+    const shownName = entry.playerName || "wird geladen...";
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td><button class="statusBtn ${colorClass}" title="${entry.state === "claimable" ? "Jetzt abholen" : "Noch nicht abholbar"}" onclick="claimSingle(${index})" ${canClaim ? "" : "disabled"}>✔</button></td><td><strong>${escapeHtml(shownName)}</strong></td><td class="token">${escapeHtml(entry.webShopId)}</td><td><span class="pill ${colorClass}">${escapeHtml(getStatusText(entry))}</span></td><td><button class="removeBtn" title="Eintrag entfernen" onclick="removeEntry(${index})" ${running ? "disabled" : ""}>−</button></td>`;
+    tbody.appendChild(tr);
+  });
+  document.getElementById("claimAllBtn").disabled = running;
+  document.getElementById("refreshBtn").disabled = running;
+  document.getElementById("addBtn").disabled = running;
+  document.getElementById("exportBtn").disabled = running;
+}
+function startLocalCountdown() {
+  if (countdownInterval) clearInterval(countdownInterval);
+  countdownInterval = setInterval(() => {
+    let changed = false;
+    for (const entry of entries) {
+      if (entry.state === "blocked" && Number(entry.secondsLeft) > 0) {
+        entry.secondsLeft -= 1; changed = true;
+        if (entry.secondsLeft <= 0) { entry.secondsLeft = 0; entry.state = "claimable"; entry.message = "abholbar"; }
+      }
+    }
+    if (changed) render();
+  }, 1000);
+}
+function extractWebShopId(value) {
+  value = String(value || "").trim();
+  try { const url = new URL(value); return url.searchParams.get("wid") || value; } catch { return value; }
+}
+async function fetchStatus(entry) {
+  const url = statusEndpoint + encodeURIComponent(entry.webShopId) + "?t=" + Date.now();
+  const res = await fetch(url, { method:"GET", headers:{ "Accept":"application/json" } });
+  const text = await res.text();
+  let json; try { json = JSON.parse(text); } catch { throw new Error("Antwort ist kein JSON: " + text.slice(0,200)); }
+  if (!res.ok) throw new Error("Status " + res.status + ": " + text.slice(0,200));
+  return json;
+}
+function applyStatus(entry,json) {
+  entry.playerName = json.playerName || entry.webShopId;
+  const seconds = Number(json.luckyTreatResetInSeconds || 0);
+  if (seconds > 0) { entry.state = "blocked"; entry.secondsLeft = seconds; entry.message = "Timer: " + formatSeconds(seconds); }
+  else { entry.state = "claimable"; entry.secondsLeft = 0; entry.message = "abholbar"; }
+}
+async function refreshOne(index, verbose = false) {
+  const entry = entries[index]; if (!entry) return;
+  entry.state = "loading"; entry.message = "Status wird abgefragt..."; render();
+  try { const json = await fetchStatus(entry); applyStatus(entry,json); if (verbose) log(`ℹ️ ${entry.playerName}: ${getStatusText(entry)}`); }
+  catch (err) { entry.state = "error"; entry.secondsLeft = null; entry.message = "Statusfehler"; entry.playerName = entry.playerName || entry.webShopId; log(`❌ Statusfehler bei ${entry.webShopId}: ${err.message}`); }
+  render();
+}
+async function refreshAll(verbose = false) {
+  if (running) return; running = true; render(); log("Statusabfrage startet...");
+  for (let i=0;i<entries.length;i++) { await refreshOne(i, verbose); await sleep(350); }
+  running = false; render(); startLocalCountdown(); log("Statusabfrage fertig.");
+}
+async function callClaim(entry) {
+  const res = await fetch(claimEndpoint, { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ webShopId: entry.webShopId }) });
+  const text = await res.text(); return { ok: res.ok, status: res.status, text };
+}
+async function claimSingle(index) {
+  if (running) return; const entry = entries[index]; if (!entry) return;
+  if (entry.state !== "claimable") { log(`Übersprungen: ${entry.playerName || entry.webShopId} ist nicht abholbar (${getStatusText(entry)}).`); return; }
+  running = true; render();
+  try { log(`Starte Abholung: ${entry.playerName || entry.webShopId}`); const result = await callClaim(entry);
+    if (result.ok) { log(`✅ Abgeholt: ${entry.playerName || entry.webShopId} - HTTP ${result.status} - ${result.text || "(leere Antwort)"}`); await sleep(800); await refreshOne(index,false); startLocalCountdown(); }
+    else log(`❌ Fehler bei ${entry.playerName || entry.webShopId}: HTTP ${result.status} - ${result.text || "(leere Antwort)"}`);
+  } catch (err) { log(`❌ Request fehlgeschlagen bei ${entry.playerName || entry.webShopId}: ${err.message}`); log(`Hinweis: Falls "Failed to fetch" oder "CORS" erscheint, blockiert der Browser den direkten API-Call.`); }
+  running = false; render();
+}
+async function claimAllClaimable() {
+  if (running) return; running = true; render();
+  const claimableIndexes = entries.map((entry,index)=>({entry,index})).filter(x=>x.entry.state === "claimable").map(x=>x.index);
+  log(`Abholbare Einträge: ${claimableIndexes.length}`);
+  if (claimableIndexes.length === 0) { log("Keine abholbaren Belohnungen vorhanden."); running = false; render(); return; }
+  for (const index of claimableIndexes) {
+    const entry = entries[index]; if (!entry || entry.state !== "claimable") continue;
+    try { log(`Starte Abholung: ${entry.playerName || entry.webShopId}`); const result = await callClaim(entry);
+      if (result.ok) { log(`✅ Abgeholt: ${entry.playerName || entry.webShopId} - HTTP ${result.status} - ${result.text || "(leere Antwort)"}`); await sleep(800); await refreshOne(index,false); }
+      else log(`❌ Fehler bei ${entry.playerName || entry.webShopId}: HTTP ${result.status} - ${result.text || "(leere Antwort)"}`);
+    } catch (err) { log(`❌ Request fehlgeschlagen bei ${entry.playerName || entry.webShopId}: ${err.message}`); log(`Hinweis: Falls "Failed to fetch" oder "CORS" erscheint, blockiert der Browser den direkten API-Call.`); }
+    await sleep(1200);
+  }
+  running = false; render(); startLocalCountdown(); log("Abholung fertig.");
+}
+async function addEntry() {
+  if (running) return;
+  const input = prompt("Neue WebShopID oder komplette URL mit ?wid= einfügen:");
+  const webShopId = extractWebShopId(input);
+  if (!webShopId) return;
+  if (entries.some(e => e.webShopId === webShopId)) { alert("Diese WebShopID ist bereits vorhanden."); return; }
+  const entry = makeRuntimeEntry({ webShopId }); entries.push(entry); saveEntries(); render(); log(`➕ Hinzugefügt: ${webShopId}`);
+  await refreshOne(entries.length - 1, true); startLocalCountdown();
+}
+function removeEntry(index) {
+  if (running) return; const entry = entries[index]; if (!entry) return;
+  const label = entry.playerName || entry.webShopId;
+  if (!confirm(`Eintrag wirklich entfernen?\n\n${label}`)) return;
+  entries.splice(index,1); saveEntries(); render(); log(`➖ Entfernt: ${label}`);
+}
+function exportHtmlWithCurrentIds() {
+  const ids = entries.map(e => e.webShopId);
+
+  // 👉 Protokoll vor Export zurücksetzen
+  const logEl = document.getElementById("log");
+  const originalLog = logEl.textContent;
+  logEl.textContent = "Bereit.";
+
+  const currentHtml = document.documentElement.outerHTML;
+
+  const replacement =
+`const defaultEntries = [
+${ids.map(id => `  { webShopId: ${JSON.stringify(id)} }`).join(",\n")}
+];`;
+
+  const updatedHtml = "<!doctype html>\n" + currentHtml.replace(
+    /const defaultEntries = \[[\s\S]*?\];/,
+    replacement
+  );
+
+  // 👉 Log wieder herstellen (nur in deiner aktuellen Seite)
+  logEl.textContent = originalLog;
+
+  const blob = new Blob([updatedHtml], { type: "text/html;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "bigfarm_belohnungen_aktuell.html";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+
+  URL.revokeObjectURL(url);
+
+  log("💾 HTML-Datei ohne Protokoll exportiert.");
+}
+document.getElementById("claimAllBtn").addEventListener("click", claimAllClaimable);
+document.getElementById("refreshBtn").addEventListener("click", () => refreshAll(true));
+document.getElementById("addBtn").addEventListener("click", addEntry);
+document.getElementById("exportBtn").addEventListener("click", exportHtmlWithCurrentIds);
+render(); 
+refreshAll(false);
+
+async function autoRunOnStart() {
+  await refreshAll(false);
+  await sleep(1000);
+  await claimAllClaimable();
+}
+
+render();
+
+// Normaler Start:
+refreshAll(false);
+
+// Auto-Start, wenn URL mit ?autorun=1 geöffnet wird:
+if (window.location.search.includes("autorun=1")) {
+  autoRunOnStart();
+}
+</script>
+
+</body></html>
